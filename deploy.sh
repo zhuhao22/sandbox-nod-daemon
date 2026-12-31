@@ -9,6 +9,7 @@ readonly binary_path="/usr/local/bin/sandbox-node-daemon"
 readonly unit_path="/etc/systemd/system/${service_name}.service"
 readonly repository="zhuhao22/sandbox-nod-daemon"
 readonly release_version="${RELEASE_VERSION:-v0.1.0}"
+readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 fail() {
 	printf 'Error: %s\n' "$*" >&2
@@ -22,10 +23,11 @@ Usage: sudo ./deploy.sh
 Downloads and installs sandbox-node-daemon for this Linux host, prompts for
 required secure configuration, and enables the systemd service.
 
-Run from any directory. Docker Engine 20.10+, curl, and systemd must already
-be installed. The selected release binary and agent image are downloaded for
-this host and the agent is pinned to its resolved immutable digest. Set
-RELEASE_VERSION to select a different published release.
+Docker Engine 20.10+ and systemd must already be installed. If the native
+architecture binary and systemd unit are beside this script, they are used
+without downloading either from GitHub. Otherwise, the selected release
+binary and unit are downloaded. The agent image is pulled and pinned to its
+resolved immutable digest. Set RELEASE_VERSION to select another release.
 EOF
 }
 
@@ -89,18 +91,13 @@ validate_secure_url() {
 [[ "${EUID}" -eq 0 ]] || fail "run this script with sudo or as root"
 [[ "$(uname -s)" == "Linux" ]] || fail "only Linux hosts are supported"
 [[ -d /run/systemd/system ]] || fail "systemd is not running on this host"
-command -v curl >/dev/null || fail "curl is required"
 command -v docker >/dev/null || fail "Docker Engine is required"
 command -v systemctl >/dev/null || fail "systemctl is required"
 command -v openssl >/dev/null || fail "OpenSSL is required to generate a node token"
-command -v sha256sum >/dev/null || fail "sha256sum is required to verify the release binary"
 getent group docker >/dev/null || fail "Docker group not found; install Docker Engine first"
 
 docker_version="$(docker version --format '{{.Server.Version}}' 2>/dev/null)" || fail "cannot connect to Docker Engine"
 version_at_least "$docker_version" "20.10" || fail "Docker Engine 20.10 or newer is required (found ${docker_version})"
-[[ "$release_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] ||
-	fail "RELEASE_VERSION must be a version tag such as v0.1.0"
-
 case "$(uname -m)" in
 	x86_64|amd64) go_arch="amd64" ;;
 	aarch64|arm64) go_arch="arm64" ;;
@@ -160,19 +157,44 @@ resolved_image="$(docker image inspect --format '{{range .RepoDigests}}{{println
 printf 'Pinned agent image: %s\n' "$resolved_image"
 
 binary_name="sandbox-node-daemon-linux-${go_arch}"
-release_base="https://github.com/${repository}/releases/download/${release_version}"
-tmp_binary="$(mktemp "/tmp/${binary_name}.XXXXXX")"
-tmp_checksums="$(mktemp "/tmp/${binary_name}-checksums.XXXXXX")"
-tmp_unit="$(mktemp "/tmp/${service_name}.XXXXXX")"
-trap 'rm -f "${tmp_binary:-}" "${tmp_checksums:-}" "${tmp_unit:-}" "${tmp_config:-}"' EXIT
-printf '\nDownloading and verifying %s...\n' "$binary_name"
-curl --fail --silent --show-error --location --retry 3 "${release_base}/${binary_name}" -o "$tmp_binary"
-curl --fail --silent --show-error --location --retry 3 "${release_base}/SHA256SUMS" -o "$tmp_checksums"
-curl --fail --silent --show-error --location --retry 3 "https://raw.githubusercontent.com/${repository}/${release_version}/sandbox-node-daemon.service" -o "$tmp_unit"
-expected_hash="$(awk -v name="$binary_name" '$2 == name || $2 == "*" name { print $1; exit }' "$tmp_checksums")"
-[[ "$expected_hash" =~ ^[a-f0-9]{64}$ ]] || fail "release checksum not found for ${binary_name}"
-actual_hash="$(sha256sum "$tmp_binary" | awk '{print $1}')"
-[[ "$actual_hash" == "$expected_hash" ]] || fail "release binary checksum verification failed"
+local_binary="${script_dir}/${binary_name}"
+if [[ ! -s "$local_binary" && -s "${script_dir}/sandbox-node-daemon" ]]; then
+	local_binary="${script_dir}/sandbox-node-daemon"
+fi
+local_unit="${script_dir}/sandbox-node-daemon.service"
+if [[ -s "$local_binary" && -s "$local_unit" ]]; then
+	binary_source="$local_binary"
+	unit_source="$local_unit"
+	printf '\nUsing local binary and systemd unit beside deploy.sh; skipping GitHub downloads.\n'
+	if [[ -s "${script_dir}/SHA256SUMS" ]]; then
+		expected_hash="$(awk -v name="$(basename "$local_binary")" '$2 == name || $2 == "*" name { print $1; exit }' "${script_dir}/SHA256SUMS")"
+		if [[ -n "$expected_hash" ]]; then
+			[[ "$expected_hash" =~ ^[a-f0-9]{64}$ ]] || fail "invalid local checksum for $(basename "$local_binary")"
+			actual_hash="$(sha256sum "$local_binary" | awk '{print $1}')"
+			[[ "$actual_hash" == "$expected_hash" ]] || fail "local binary checksum verification failed"
+		fi
+	fi
+else
+	[[ "$release_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] ||
+		fail "RELEASE_VERSION must be a version tag such as v0.1.0"
+	command -v curl >/dev/null || fail "curl is required to download release files"
+	command -v sha256sum >/dev/null || fail "sha256sum is required to verify the release binary"
+	release_base="https://github.com/${repository}/releases/download/${release_version}"
+	tmp_binary="$(mktemp "/tmp/${binary_name}.XXXXXX")"
+	tmp_checksums="$(mktemp "/tmp/${binary_name}-checksums.XXXXXX")"
+	tmp_unit="$(mktemp "/tmp/${service_name}.XXXXXX")"
+	trap 'rm -f "${tmp_binary:-}" "${tmp_checksums:-}" "${tmp_unit:-}" "${tmp_config:-}"' EXIT
+	printf '\nDownloading and verifying %s...\n' "$binary_name"
+	curl --fail --silent --show-error --location --retry 3 "${release_base}/${binary_name}" -o "$tmp_binary"
+	curl --fail --silent --show-error --location --retry 3 "${release_base}/SHA256SUMS" -o "$tmp_checksums"
+	curl --fail --silent --show-error --location --retry 3 "https://raw.githubusercontent.com/${repository}/${release_version}/sandbox-node-daemon.service" -o "$tmp_unit"
+	expected_hash="$(awk -v name="$binary_name" '$2 == name || $2 == "*" name { print $1; exit }' "$tmp_checksums")"
+	[[ "$expected_hash" =~ ^[a-f0-9]{64}$ ]] || fail "release checksum not found for ${binary_name}"
+	actual_hash="$(sha256sum "$tmp_binary" | awk '{print $1}')"
+	[[ "$actual_hash" == "$expected_hash" ]] || fail "release binary checksum verification failed"
+	binary_source="$tmp_binary"
+	unit_source="$tmp_unit"
+fi
 
 if [[ -e "$config_file" ]] && ! confirm "Existing node.env will be backed up and replaced. Continue?"; then
 	fail "deployment cancelled"
@@ -209,7 +231,7 @@ usermod -aG docker "$service_user"
 install -d -m 0750 -o root -g "$service_user" "$config_dir"
 backup_existing "$config_file"
 backup_existing "$unit_path"
-install -m 0755 "$tmp_binary" "$binary_path"
+install -m 0755 "$binary_source" "$binary_path"
 
 token="$(openssl rand -hex 32)"
 if [[ -n "$tls_cert_file" ]]; then
@@ -241,7 +263,7 @@ chown root:"$service_user" "$tmp_config"
 chmod 0640 "$tmp_config"
 mv -f "$tmp_config" "$config_file"
 
-install -m 0644 "$tmp_unit" "$unit_path"
+install -m 0644 "$unit_source" "$unit_path"
 systemctl daemon-reload
 systemctl enable --now "$service_name"
 

@@ -36,13 +36,18 @@ grep ' deploy.sh$' SHA256SUMS | sha256sum -c -
 sudo ./deploy.sh
 ```
 
-It downloads the selected release binary for the host architecture, verifies
-its SHA-256 checksum, pulls and digest-pins the agent image, generates a
-32-byte node token, and installs/enables the hardened systemd service. It
-prompts for the node/master URLs and requires acknowledgement that agents get
-host Docker socket access. For non-loopback listeners it also prompts for an
-existing TLS certificate and key. The script backs up existing service
-configuration before replacing it. To use another published build, run
+If `sandbox-node-daemon-linux-amd64` or `sandbox-node-daemon-linux-arm64` (for
+the host architecture) and `sandbox-node-daemon.service` are in the same
+directory as `deploy.sh`, it uses those local files and skips GitHub
+downloads. Otherwise, it downloads the selected release binary and service
+unit and verifies the binary's SHA-256 checksum.
+
+The installer also pulls and digest-pins the agent image, generates a 32-byte
+node token, and installs/enables the hardened systemd service. It prompts for
+the node/master URLs and requires acknowledgement that agents get host Docker
+socket access. For non-loopback listeners it also prompts for an existing
+TLS certificate and key. The script backs up existing service configuration
+before replacing it. To use another published build, run
 `sudo RELEASE_VERSION=vX.Y.Z ./deploy.sh`.
 
 The installer requires a running systemd host, Docker Engine 20.10+, curl,
