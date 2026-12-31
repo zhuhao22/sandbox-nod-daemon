@@ -30,8 +30,8 @@ and `dist/sandbox-node-daemon-linux-arm64`.
 Download and verify the installer from the release, then run it:
 
 ```sh
-curl -fLO https://github.com/zhuhao22/sandbox-nod-daemon/releases/download/v0.1.0/deploy.sh
-curl -fLO https://github.com/zhuhao22/sandbox-nod-daemon/releases/download/v0.1.0/SHA256SUMS
+curl -fLO https://github.com/zhuhao22/sandbox-nod-daemon/releases/download/v0.1.1/deploy.sh
+curl -fLO https://github.com/zhuhao22/sandbox-nod-daemon/releases/download/v0.1.1/SHA256SUMS
 grep ' deploy.sh$' SHA256SUMS | sha256sum -c -
 sudo ./deploy.sh
 ```

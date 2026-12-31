@@ -8,7 +8,7 @@ readonly config_file="${config_dir}/node.env"
 readonly binary_path="/usr/local/bin/sandbox-node-daemon"
 readonly unit_path="/etc/systemd/system/${service_name}.service"
 readonly repository="zhuhao22/sandbox-nod-daemon"
-readonly release_version="${RELEASE_VERSION:-v0.1.0}"
+readonly release_version="${RELEASE_VERSION:-v0.1.1}"
 readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 fail() {
