@@ -51,6 +51,43 @@ func TestLoadConfigRejectsInvalidMaxSandboxes(t *testing.T) {
 	}
 }
 
+func TestWriteCapacityUnavailable(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeCapacityUnavailable(rec)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
+	}
+	if got := rec.Header().Get("Retry-After"); got != retryAfterSeconds {
+		t.Fatalf("Retry-After = %q, want %q", got, retryAfterSeconds)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("response is not valid JSON: %v", err)
+	}
+	if payload["error"] != "maximum sandbox capacity reached" {
+		t.Fatalf("error = %q", payload["error"])
+	}
+}
+
+func TestLimitMiddlewareReturnsRetryAfterWhenBusy(t *testing.T) {
+	slots := make(chan struct{}, 1)
+	slots <- struct{}{}
+	handler := limitMiddleware(slots, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("handler should not run while all request slots are occupied")
+	}))
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/sandbox/spawn", nil))
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
+	}
+	if got := rec.Header().Get("Retry-After"); got != retryAfterSeconds {
+		t.Fatalf("Retry-After = %q, want %q", got, retryAfterSeconds)
+	}
+}
+
 const testPinnedImage = "woodpeckerci/woodpecker-agent@sha256:" + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func validTestConfig() Config {

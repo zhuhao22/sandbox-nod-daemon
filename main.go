@@ -143,6 +143,7 @@ const (
 	maxSandboxLimit       = 1024
 	minDockerAPIVersion   = "1.41"
 	maxConcurrentRequests = 32
+	retryAfterSeconds     = "5"
 )
 
 var hostnamePattern = regexp.MustCompile(`(?i)^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.?$`)
@@ -541,6 +542,15 @@ func writeJSONError(w http.ResponseWriter, status int, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 
+func writeCapacityUnavailable(w http.ResponseWriter) {
+	writeRetryableUnavailable(w, "maximum sandbox capacity reached")
+}
+
+func writeRetryableUnavailable(w http.ResponseWriter, message string) {
+	w.Header().Set("Retry-After", retryAfterSeconds)
+	writeJSONError(w, http.StatusServiceUnavailable, message)
+}
+
 // 鉴权中间件：校验 Java 主控请求头中的 Token
 func authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -561,7 +571,8 @@ func limitMiddleware(slots chan struct{}, next http.Handler) http.Handler {
 			defer func() { <-slots }()
 			next.ServeHTTP(w, r)
 		default:
-			writeJSONError(w, http.StatusServiceUnavailable, "server is busy")
+			log.Printf("[HTTP] Request capacity reached | Method=%s | Path=%s | RetryAfter=%s", r.Method, r.URL.Path, retryAfterSeconds)
+			writeRetryableUnavailable(w, "server is busy")
 		}
 	})
 }
@@ -635,7 +646,8 @@ func handleSpawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(active) >= cfg.MaxSandboxes {
-		writeJSONError(w, http.StatusConflict, "maximum sandbox capacity reached")
+		log.Printf("[Spawn] Sandbox capacity reached | BuildID=%s | ActiveSandboxes=%d | MaxSandboxes=%d | RetryAfter=%s", req.BuildID, len(active), cfg.MaxSandboxes, retryAfterSeconds)
+		writeCapacityUnavailable(w)
 		return
 	}
 

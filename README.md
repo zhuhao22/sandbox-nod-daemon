@@ -105,6 +105,10 @@ by the `sandbox-node` group, with the private key kept non-world-readable.
 The daemon refuses to start without a token and digest-pinned agent image, and
 requires TLS when listening on a non-loopback address. Use HTTPS for
 non-loopback master and advertised URLs.
+If all `MAX_SANDBOXES` slots are occupied, or the daemon is at its concurrent
+request limit, it returns HTTP 503 with a `Retry-After: 5` header. The control
+plane should retry after that delay; a capacity response means the build was
+not started.
 For mutual TLS on the inbound API, install the control-plane client CA and set
 `CLIENT_CA_FILE`; the daemon will then require and verify client certificates
 in addition to the node token.
